@@ -143,3 +143,149 @@ def init_openai_client():
         from openai import OpenAI
         return OpenAI(api_key=local_key)
     else:
+        raise EnvironmentError(
+            "Set either OPENAI_API_KEY (for Vocareum) or OPENAI_API_KEY (for local testing)"
+        )
+
+
+client = init_openai_client()
+
+# =============================================================================
+# UTILITY FUNCTIONS (PROVIDED - DO NOT MODIFY)
+# =============================================================================
+
+STOPWORDS = {"a", "an", "and", "or", "the", "of", "to", "in", "with", "for", "on", "by", "from",
+             "disease", "disorder", "syndrome", "condition"}
+
+
+def now_iso() -> str:
+    return FIXED_MOCK_ISO_TS if USE_MOCK_DATA else datetime.now().isoformat()
+
+
+def slugify(text: str) -> str:
+    text = unicodedata.normalize("NFKD", text).encode("ascii", "ignore").decode("ascii")
+    text = re.sub(r"[^\w\s-]", "", text.lower())
+    return re.sub(r"[-\s]+", "_", text).strip("_")[:60]
+
+
+def normalize_drug_name(name: str) -> str:
+    if not name:
+        return ""
+    name = name.lower().strip()
+    for pattern in [r"\s+hydrochloride$", r"\s+hcl$", r"\s+sodium$", r"\s+potassium$",
+                    r"\s+acetate$", r"\s+sulfate$", r"\s+phosphate$", r"\s+mesylate$"]:
+        name = re.sub(pattern, "", name)
+    name = re.sub(r"\([^)]*\)", "", name)
+    name = re.sub(r"[^\w\s]", " ", name)
+    return re.sub(r"\s+", " ", name).strip()
+
+
+def normalize_text(s: str) -> str:
+    s = (s or "").lower().strip()
+    s = unicodedata.normalize("NFKD", s).encode("ascii", "ignore").decode("ascii")
+    s = re.sub(r"[^\w\s]", " ", s)
+    return re.sub(r"\s+", " ", s).strip()
+
+
+def disease_match_score(disease: str, indication: str) -> float:
+    d, i = normalize_text(disease), normalize_text(indication)
+    if not d or not i:
+        return 0.0
+    if d in i or i in d:
+        return 1.0
+    dt = set(t for t in d.split() if t not in STOPWORDS and len(t) > 2)
+    it = set(t for t in i.split() if t not in STOPWORDS and len(t) > 2)
+    if not dt or not it:
+        return 0.0
+    overlap = len(dt & it)
+    frac = overlap / max(1, len(dt))
+    if overlap < 2 and len(dt) >= 3:
+        return 0.0
+    return min(0.80, max(0.0, frac))
+
+def pick_searchable_name(name: str, synonyms: List[str], fallback_id: str) -> str:
+    """Choose a primary name that works for PubMed/FAERS."""
+    if is_valid_search_name(name):
+        return name
+    for s in (synonyms or []):
+        if is_valid_search_name(s):
+            return s
+    return fallback_id
+
+def is_valid_search_name(name: str) -> bool:
+    """Check if a name is valid for PubMed/FAERS searches."""
+    if not name:
+        return False
+    if re.match(r"^CHEMBL\d+$", name, re.IGNORECASE):
+        return False
+    if len(name) < 3:
+        return False
+    return True
+
+
+def get_searchable_names(candidate) -> List[str]:
+    """Get list of searchable names for a candidate (name + synonyms)."""
+    names = []
+    if is_valid_search_name(candidate.name):
+        names.append(candidate.name)
+    for syn in candidate.synonyms:
+        if is_valid_search_name(syn) and syn.lower() not in [n.lower() for n in names]:
+            names.append(syn)
+    return names[:3]
+
+
+def robust_parse_json(response: str, fallback: Any = None) -> Any:
+    if not response:
+        return fallback
+    text = response.strip()
+    try:
+        return json.loads(text)
+    except:
+        pass
+    fence = re.search(r"```(?:json)?\s*([\s\S]*?)\s*```", text, re.IGNORECASE)
+    if fence:
+        try:
+            return json.loads(fence.group(1).strip())
+        except:
+            pass
+    for sc, ec in [("{", "}"), ("[", "]")]:
+        idx = text.find(sc)
+        if idx != -1:
+            depth = 0
+            for i in range(idx, len(text)):
+                if text[i] == sc:
+                    depth += 1
+                elif text[i] == ec:
+                    depth -= 1
+                    if depth == 0:
+                        try:
+                            return json.loads(text[idx:i + 1])
+                        except:
+                            break
+    return fallback
+
+
+# =============================================================================
+# HTTP HELPERS (PROVIDED - DO NOT MODIFY)
+# =============================================================================
+
+def _cache_path(source: str, key: str) -> str:
+    return os.path.join(CACHE_DIR, f"{slugify(source)}_{key}.json")
+
+
+def _make_cache_key(url: str, params: Optional[Dict] = None, json_data: Optional[Dict] = None) -> str:
+    blob = {"url": url, "params": params or {}, "json": json_data or {}}
+    return hashlib.sha256(json.dumps(blob, sort_keys=True).encode()).hexdigest()[:24]
+
+
+def robust_request(method: str, url: str, *, params: Optional[Dict] = None,
+                   json_data: Optional[Dict] = None, timeout: int = 30,
+                   retries: int = 3, source: str = "generic") -> Optional[Dict]:
+    if USE_MOCK_DATA:
+        return None
+    cache_key = _make_cache_key(url, params, json_data)
+    cpath = _cache_path(source, cache_key)
+    if CACHE_ENABLED and os.path.exists(cpath):
+        try:
+            with open(cpath) as f:
+                return json.load(f)
