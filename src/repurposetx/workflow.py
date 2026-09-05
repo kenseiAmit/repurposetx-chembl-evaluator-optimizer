@@ -435,3 +435,149 @@ MOCK_CHEMBL_DATA = {
          "molecule_type": "Small molecule", "synonyms": ["Haldol"]},
         {"molecule_id": "CHEMBL266912", "name": "Siramesine", "pchembl_value": 8.1, "max_phase": 2,
          "molecule_type": "Small molecule", "synonyms": ["Lu 28-179"]},
+        {"molecule_id": "CHEMBL404539", "name": "PB28", "pchembl_value": 7.8, "max_phase": 0,
+         "molecule_type": "Small molecule", "synonyms": []},
+        {"molecule_id": "CHEMBL1627", "name": "Rimcazole", "pchembl_value": 7.2, "max_phase": 2,
+         "molecule_type": "Small molecule", "synonyms": ["BW-234U"]},
+        {"molecule_id": "CHEMBL319898", "name": "Cutamesine", "pchembl_value": 6.9, "max_phase": 2,
+         "molecule_type": "Small molecule", "synonyms": ["SA-4503"]},
+    ]
+}
+
+MOCK_OT_DATA = {
+    "default": {
+        "target_id": "ENSG00000109G23",
+        "known_drugs": [
+            {"drug": {"id": "CHEMBL53", "name": "Haloperidol"}, "mechanismOfAction": "Sigma receptor modulator",
+             "disease": {"name": "Schizophrenia"}, "phase": 4},
+            {"drug": {"id": "CHEMBL1201135", "name": "Pridopidine"}, "mechanismOfAction": "Sigma-1 receptor agonist",
+             "disease": {"name": "Huntington disease"}, "phase": 3},
+        ]
+    }
+}
+
+MOCK_PUBMED_DATA = {
+    "haloperidol": [
+        {"pmid": "31234567", "title": "Sigma-2 receptor binding of haloperidol and implications for liver disease",
+         "abstract": "This study demonstrates that haloperidol binds sigma-2 receptors with high affinity. We investigated effects on hepatic lipid accumulation in steatosis models, finding significant reduction in lipid droplet formation.",
+         "journal": "J Pharmacol", "year": "2023"},
+        {"pmid": "30987654", "title": "Antipsychotics and metabolic effects in liver",
+         "abstract": "Review of antipsychotic medications and their hepatic effects. Haloperidol showed mixed results.",
+         "journal": "Hepatology Rev", "year": "2022"},
+    ],
+    "siramesine": [
+        {"pmid": "29876543", "title": "Siramesine induces lysosomal membrane permeabilization",
+         "abstract": "Siramesine, a sigma-2 receptor ligand, demonstrates potent effects on lysosomal function and autophagy pathways relevant to metabolic disease.",
+         "journal": "Cell Death Dis", "year": "2021"},
+    ],
+    "default": [
+        {"pmid": "28765432", "title": "Sigma receptors in metabolic disease",
+         "abstract": "General overview of sigma receptor biology in metabolic disorders.",
+         "journal": "Trends Pharmacol Sci", "year": "2020"},
+    ]
+}
+
+MOCK_FAERS_DATA = {
+    "haloperidol": {"total_events": 45000, "serious_events": 28000,
+                    "top_reactions": [{"reaction": "Dystonia", "count": 2500}]},
+    "siramesine": {"total_events": 50, "serious_events": 15, "top_reactions": []},
+    "default": {"total_events": 0, "serious_events": 0, "top_reactions": []}
+}
+
+MOCK_FDA_LABELS = {
+    "haloperidol": {
+        "boxed_warning": "WARNING: INCREASED MORTALITY IN ELDERLY PATIENTS WITH DEMENTIA-RELATED PSYCHOSIS.",
+        "label_found": True},
+    "default": {"boxed_warning": "", "label_found": False}
+}
+
+
+def get_mock_chembl(gene: str) -> List[Dict]:
+    return MOCK_CHEMBL_DATA.get(gene.upper(), MOCK_CHEMBL_DATA["default"])
+
+
+def get_mock_ot(gene: str) -> Dict:
+    return MOCK_OT_DATA.get(gene.upper(), MOCK_OT_DATA["default"])
+
+
+def get_mock_pubmed(drug_name: str) -> List[Dict]:
+    return MOCK_PUBMED_DATA.get(normalize_drug_name(drug_name), MOCK_PUBMED_DATA["default"])
+
+
+def get_mock_faers(drug_name: str) -> Dict:
+    return MOCK_FAERS_DATA.get(normalize_drug_name(drug_name), MOCK_FAERS_DATA["default"])
+
+
+def get_mock_fda_label(drug_name: str) -> Dict:
+    return MOCK_FDA_LABELS.get(normalize_drug_name(drug_name), MOCK_FDA_LABELS["default"])
+
+
+# Bridge mock helpers into ls_action_space.action_space so USE_MOCK_DATA=true works cleanly
+_action_space_mod.get_mock_chembl = get_mock_chembl
+_action_space_mod.get_mock_ot = get_mock_ot
+_action_space_mod.get_mock_faers = get_mock_faers
+_action_space_mod.get_mock_fda_label = get_mock_fda_label
+
+
+def query_pubmed(query: str, max_results: int = 20, **kwargs) -> List[Dict[str, Any]]:
+    """Wrapper around ls_action_space.query_pubmed with deterministic Mock Mode support."""
+    if os.getenv("USE_MOCK_DATA", "false").lower() == "true":
+        ql = (query or "").lower()
+        for key in MOCK_PUBMED_DATA:
+            if key != "default" and key in ql:
+                return list(MOCK_PUBMED_DATA[key])[:max_results]
+        return list(MOCK_PUBMED_DATA["default"])[:max_results]
+    return _live_query_pubmed(query, max_results=max_results, **kwargs)
+
+# =============================================================================
+# BASE AGENT CLASS (PROVIDED - DO NOT MODIFY)
+# =============================================================================
+
+_llm_call_count = 0
+
+
+def get_llm_call_count() -> int:
+    return _llm_call_count
+
+
+def reset_llm_call_count():
+    global _llm_call_count
+    _llm_call_count = 0
+
+
+class BaseAgent:
+    """Base class for all agents with LLM capabilities."""
+
+    def __init__(self, name: str, role: str):
+        self.name = name
+        self.role = role
+
+    def _call_llm(self, prompt: str, temperature: float = 0) -> str:
+        """Call the LLM with the given prompt. Returns response text."""
+        global _llm_call_count
+        if USE_MOCK_DATA:
+            _llm_call_count += 1
+            return self._mock_llm_response(prompt)
+        try:
+            _llm_call_count += 1
+            response = client.chat.completions.create(
+                model=MODEL, max_tokens=2048, temperature=temperature,
+                messages=[{"role": "system", "content": f"You are {self.name}. {self.role}"},
+                          {"role": "user", "content": prompt}])
+            return response.choices[0].message.content
+        except Exception as e:
+            logger.error(f"LLM error in {self.name}: {e}")
+            return ""
+
+    def _call_llm_json(self, prompt: str, fallback: Any = None) -> Any:
+        """Call LLM and parse response as JSON."""
+        response = self._call_llm(prompt)
+        parsed = robust_parse_json(response, None)
+        if parsed is None and not USE_MOCK_DATA:
+            response = self._call_llm(prompt + "\n\nIMPORTANT: Return ONLY valid JSON.")
+            parsed = robust_parse_json(response, fallback)
+        return parsed if parsed is not None else fallback
+
+    def _mock_llm_response(self, prompt: str) -> str:
+        """Mock responses for testing without API keys."""
+        pl = prompt.lower()
