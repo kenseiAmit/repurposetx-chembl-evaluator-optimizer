@@ -581,3 +581,149 @@ class BaseAgent:
     def _mock_llm_response(self, prompt: str) -> str:
         """Mock responses for testing without API keys."""
         pl = prompt.lower()
+        if "create an action plan" in pl:
+            return json.dumps({"objective": "Find repurposable drugs for target in disease",
+                               "steps": [{"step": 1, "action": "Mine databases", "task_type": "data_mining"},
+                                         {"step": 2, "action": "Enrich candidates", "task_type": "enrichment"},
+                                         {"step": 3, "action": "Score and rank", "task_type": "scoring"},
+                                         {"step": 4, "action": "Generate roadmap", "task_type": "roadmap"}]})
+        if "determine the best enrichment strategy" in pl or "enrichment strategy" in pl:
+            if "haloperidol" in pl:
+                return json.dumps(
+                    {"literature_strategy": "target_focused", "literature_reasoning": "Approved drug with known MOA",
+                     "safety_strategy": "comprehensive", "safety_reasoning": "Phase 4 needs full review"})
+            return json.dumps(
+                {"literature_strategy": "disease_focused", "literature_reasoning": "Look for disease evidence",
+                 "safety_strategy": "faers_only", "safety_reasoning": "Limited clinical data"})
+        if "support_level" in pl and "supporting_pmids" in pl:
+            return json.dumps({"support_level": "moderate", "strength": 6, "supporting_pmids": ["31234567"],
+                               "summary": "Evidence suggests target engagement with potential disease relevance."})
+        if "critique" in pl and "ranking" in pl:
+            return "Rankings are appropriate. The candidates are well-ordered by binding affinity and development stage."
+        if "suggest score adjustments" in pl or "adjustments" in pl:
+            return json.dumps([])
+        if "2-sentence rationale" in pl or "rationale" in pl:
+            return "Strong target binding combined with clinical data supports repurposing potential. Safety is manageable with monitoring."
+        if "summarize the safety" in pl:
+            return "Based on FAERS data, the drug has a known adverse event profile consistent with its class."
+        if "validation roadmap" in pl or "roadmap" in pl:
+            return "## Validation Roadmap\n\n### Executive Summary\nTop candidates warrant validation.\n\n### Month 1\nTarget engagement assays\n\n### Month 2\nDisease models\n\n### Month 3\nGo/no-go decision"
+        return "Mock response"
+
+
+# =============================================================================
+# =============================================================================
+#
+#                         YOUR IMPLEMENTATION BELOW
+#
+# =============================================================================
+# =============================================================================
+
+
+class ActionPlanningAgent(BaseAgent):
+    """
+    Creates action plans for drug repurposing workflows.
+
+    LEARNING OBJECTIVE: Task decomposition and planning
+    """
+
+    def __init__(self):
+        super().__init__(
+            "ActionPlanningAgent",
+            "You create structured action plans for drug repurposing workflows."
+        )
+
+    def create_plan(self, target: str, disease: str) -> ActionPlan:
+        """
+        Create an action plan for the drug repurposing task.
+
+        TODO 1: Write a prompt that asks the LLM to create a structured action plan.
+
+        Your prompt should:
+        - Include the TARGET gene and DISEASE as context
+        - Request JSON output with "objective" and "steps" fields
+        - Specify that each step needs: "step" (number), "action" (description), "task_type"
+        - List the required task_types in order: data_mining, enrichment, scoring, roadmap
+
+        Example JSON output format:
+        {
+            "objective": "Find repurposable drugs for TMEM97 in NASH",
+            "steps": [
+                {"step": 1, "action": "Query databases for compounds", "task_type": "data_mining"},
+                ...
+            ]
+        }
+
+        HINTS:
+        - Use self._call_llm_json(prompt, fallback={}) to get parsed JSON
+        - The _build_plan helper validates the response and handles fallbacks
+        """
+
+        # =====================================================================
+        # TODO 1: Write your prompt here
+        # =====================================================================
+        prompt = f"""Create an action plan for a drug repurposing investigation.
+
+TARGET GENE: {target}
+DISEASE: {disease}
+
+Decompose the investigation into a structured 4-step workflow.
+Return ONLY valid JSON matching this exact schema:
+{{
+    "objective": "One-sentence scientific goal for repurposing drugs targeting {target} in {disease}",
+    "steps": [
+        {{"step": 1, "action": "Query ChEMBL and Open Targets databases for compounds active against {target}", "task_type": "data_mining"}},
+        {{"step": 2, "action": "Enrich top candidates with PubMed literature evidence and FAERS/FDA safety data", "task_type": "enrichment"}},
+        {{"step": 3, "action": "Score, critique, and rank candidates using iterative refinement", "task_type": "scoring"}},
+        {{"step": 4, "action": "Generate a 3-month experimental validation roadmap for top candidates", "task_type": "roadmap"}}
+    ]
+}}
+
+Requirements:
+- Include all 4 task_types in this exact order: data_mining, enrichment, scoring, roadmap.
+- Make each action specific to {target} and {disease}.
+"""
+
+        raw = self._call_llm_json(prompt, {})
+        if not isinstance(raw, dict):
+            raw = {}
+        # =====================================================================
+        # END TODO 1
+        # =====================================================================
+
+        return self._build_plan(raw, target, disease)
+
+    def _build_plan(self, parsed: Dict, target: str, disease: str) -> ActionPlan:
+        """Build ActionPlan from parsed response with fallback. (PROVIDED)"""
+        obj = parsed.get("objective", f"Find repurposable drugs for {target} in {disease}")
+        steps = parsed.get("steps", [])
+        task_types_found = {s.get("task_type") for s in steps}
+        if set(REQUIRED_TASK_TYPES) - task_types_found:
+            steps = [{"step": 1, "action": "Mine ChEMBL and Open Targets", "task_type": "data_mining"},
+                     {"step": 2, "action": "Enrich with literature and safety", "task_type": "enrichment"},
+                     {"step": 3, "action": "Score and rank candidates", "task_type": "scoring"},
+                     {"step": 4, "action": "Generate validation roadmap", "task_type": "roadmap"}]
+        return ActionPlan(objective=obj, steps=steps)
+
+
+class RoutingAgent(BaseAgent):
+    """
+    Routes tasks to specialized agents based on candidate characteristics.
+
+    LEARNING OBJECTIVE: LLM-based routing/classification
+
+    This agent demonstrates how LLMs can make routing decisions dynamically,
+    rather than using hardcoded if/else rules. The LLM analyzes candidate
+    properties and chooses the appropriate strategy.
+    """
+
+    def __init__(self):
+        super().__init__(
+            "RoutingAgent",
+            "You analyze drug candidates and determine optimal processing strategies."
+        )
+
+    def route_enrichment_strategy(self, candidate: DrugCandidate, target: str, disease: str) -> RoutingDecision:
+        """
+        Use LLM to determine the best enrichment strategy for a candidate.
+
