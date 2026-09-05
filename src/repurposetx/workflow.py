@@ -289,3 +289,149 @@ def robust_request(method: str, url: str, *, params: Optional[Dict] = None,
         try:
             with open(cpath) as f:
                 return json.load(f)
+        except:
+            pass
+    for attempt in range(retries + 1):
+        try:
+            time.sleep(0.2)
+            resp = requests.get(url, params=params, timeout=timeout) if method.upper() == "GET" \
+                else requests.post(url, params=params, json=json_data, timeout=timeout)
+            if resp.status_code == 404:
+                return None
+            if resp.status_code in (429, 503, 502, 504):
+                time.sleep(2 ** attempt)
+                continue
+            resp.raise_for_status()
+            data = resp.json()
+            if CACHE_ENABLED:
+                try:
+                    with open(cpath, "w") as f:
+                        json.dump(data, f, indent=2)
+                except:
+                    pass
+            return data
+        except requests.exceptions.HTTPError as e:
+            if e.response is not None and 400 <= e.response.status_code < 500:
+                logger.warning(f"{source} {method} client error: {url} - {e}")
+                return None
+            if attempt >= retries:
+                logger.warning(f"{source} {method} failed: {url} - {e}")
+                return None
+            time.sleep(2 ** attempt)
+        except Exception as e:
+            if attempt >= retries:
+                logger.warning(f"{source} {method} failed: {url} - {e}")
+                return None
+            time.sleep(2 ** attempt)
+    return None
+
+
+# =============================================================================
+# DATA CLASSES (PROVIDED - DO NOT MODIFY)
+# =============================================================================
+
+@dataclass
+class RoutingDecision:
+    decision_id: str
+    task_type: str
+    agent_name: str
+    inputs: Dict[str, Any]
+    reasoning: str
+    created_at: str = field(default_factory=now_iso)
+
+
+@dataclass
+class Provenance:
+    chembl_id: str = ""
+    chembl_target_id: str = ""
+    opentargets_id: str = ""
+    pubmed_pmids: List[str] = field(default_factory=list)
+    pubmed_queries_tried: List[str] = field(default_factory=list)
+    faers_query_matched: str = ""
+    routing_decision_ids: List[str] = field(default_factory=list)
+
+
+@dataclass
+class AuditLog:
+    started_at: str = ""
+    completed_at: str = ""
+    target: str = ""
+    disease: str = ""
+    mock_mode: bool = False
+    plan_generated: Dict = field(default_factory=dict)
+    steps_executed: List[Dict] = field(default_factory=list)
+    candidates_found: int = 0
+    candidates_enriched: int = 0
+    llm_calls: int = 0
+    routing_decisions: List[Dict] = field(default_factory=list)
+    errors: List[str] = field(default_factory=list)
+
+
+@dataclass
+class DrugCandidate:
+    chembl_id: str = ""
+    opentargets_id: str = ""
+    name: str = ""
+    normalized_name: str = ""
+    synonyms: List[str] = field(default_factory=list)
+    source: str = "chembl"
+    pchembl_value: float = 0.0
+    max_phase: int = 0
+    molecule_type: str = ""
+    mechanism_of_action: str = ""
+    indications: List[str] = field(default_factory=list)
+    disease_relevance_score: float = 0.0
+    # Enrichment tracking
+    is_enriched: bool = False
+    enrichment_timestamp: str = ""
+    literature_strategy: str = ""
+    safety_strategy: str = ""
+    # Literature
+    pubmed_articles: List[Dict] = field(default_factory=list)
+    literature_summary: str = ""
+    literature_support_level: str = "none"
+    literature_strength: int = 0
+    literature_supporting_pmids: List[str] = field(default_factory=list)
+    # Safety
+    safety_summary: str = ""
+    safety_flags: List[str] = field(default_factory=list)
+    faers_event_count: int = 0
+    faers_serious_count: int = 0
+    has_boxed_warning: bool = False
+    label_found: bool = False
+    # Scoring
+    scores: Dict[str, float] = field(default_factory=dict)
+    total_score: float = 0.0
+    ranking_rationale: str = ""
+    provenance: Provenance = field(default_factory=Provenance)
+
+
+@dataclass
+class ActionPlan:
+    objective: str
+    steps: List[Dict]
+
+
+@dataclass
+class RepurposingResult:
+    target: str
+    disease: str
+    timestamp: str
+    action_plan: ActionPlan
+    candidates: List[DrugCandidate]
+    validation_roadmap: str
+    ranking_history: List[Dict] = field(default_factory=list)
+    audit_log: AuditLog = field(default_factory=AuditLog)
+    errors: List[str] = field(default_factory=list)
+
+
+# =============================================================================
+# MOCK DATA (PROVIDED - DO NOT MODIFY)
+# =============================================================================
+
+MOCK_CHEMBL_DATA = {
+    "default": [
+        {"molecule_id": "CHEMBL53", "name": "Haloperidol", "pchembl_value": 8.5, "max_phase": 4,
+         "molecule_type": "Small molecule", "synonyms": ["Haldol"]},
+        {"molecule_id": "CHEMBL266912", "name": "Siramesine", "pchembl_value": 8.1, "max_phase": 2,
+         "molecule_type": "Small molecule", "synonyms": ["Lu 28-179"]},
