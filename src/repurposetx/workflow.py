@@ -1019,3 +1019,148 @@ class LiteratureAgent(BaseAgent):
                - Stop when you have MAX_PUBMED_ARTICLES_PER_CANDIDATE articles
                - Limit to MAX_PUBMED_QUERIES_PER_CANDIDATE queries
 
+        CHAIN STEP 2 - Assess with LLM:
+
+            d) If articles were found, call self._assess_articles(articles, drug, target, disease)
+               - This chains the search results into LLM analysis
+
+            e) Update candidate fields from assessment:
+               - candidate.literature_support_level = assessment["support_level"]
+               - candidate.literature_strength = assessment["strength"]
+               - candidate.literature_summary = assessment["summary"]
+               - candidate.literature_supporting_pmids = assessment["supporting_pmids"]
+
+            f) Also update provenance:
+               - candidate.pubmed_articles = list of articles found
+               - candidate.provenance.pubmed_pmids = [a["pmid"] for a in articles]
+               - candidate.provenance.pubmed_queries_tried = list of queries used
+
+        HINTS:
+        - Use a set() to track seen_pmids for deduplication
+        - Primary drug name is search_names[0] if search_names is not empty
+        """
+
+        # =====================================================================
+        # TODO 4: Implement prompt chaining
+        # =====================================================================
+
+        # Get searchable names (excludes invalid names like ChEMBL IDs)
+        search_names = get_searchable_names(candidate)
+
+        if not search_names:
+            candidate.literature_summary = f"No searchable name for {candidate.chembl_id or candidate.opentargets_id}"
+            candidate.literature_support_level = "none"
+            candidate.literature_strength = 0
+            return candidate
+
+        # CHAIN STEP 1: Build queries and search PubMed
+        primary_drug = search_names[0]
+        base_name = normalize_drug_name(primary_drug)
+
+        def _is_specific_pub_name(term: str) -> bool:
+            t = (term or "").strip()
+            if not is_valid_search_name(t):
+                return False
+            # Exclude short uppercase acronyms (e.g. "FMI") that cause false-positive PubMed hits
+            if len(t) <= 3 and t.isupper():
+                return False
+            return True
+
+        name_variants = [primary_drug]
+        if base_name and _is_specific_pub_name(base_name) and base_name.lower() != primary_drug.lower():
+            name_variants.append(base_name)
+        for alt in search_names[1:]:
+            if _is_specific_pub_name(alt) and alt.lower() not in {v.lower() for v in name_variants}:
+                name_variants.append(alt)
+
+        raw_queries: List[str] = []
+        if strategy == "target_focused":
+            for nv in name_variants:
+                raw_queries.append(f'"{nv}"[Title/Abstract] AND "{target}"[Title/Abstract]')
+        elif strategy == "disease_focused":
+            for nv in name_variants:
+                raw_queries.append(f'"{nv}"[Title/Abstract] AND "{disease}"[Title/Abstract]')
+        else:  # broad_search or fallback
+            for nv in name_variants:
+                raw_queries.append(f'"{nv}"[Title/Abstract] AND "{target}"[Title/Abstract]')
+                raw_queries.append(f'"{nv}"[Title/Abstract] AND "{disease}"[Title/Abstract]')
+
+        queries: List[str] = []
+        for q in raw_queries:
+            if q not in queries:
+                queries.append(q)
+            if len(queries) >= MAX_PUBMED_QUERIES_PER_CANDIDATE:
+                break
+
+        articles: List[Dict[str, Any]] = []
+        seen_pmids = set()
+        queries_tried: List[str] = []
+
+        def _run_pubmed_query(query_str: str) -> None:
+            queries_tried.append(query_str)
+            try:
+                results = query_pubmed(query_str, max_results=3) or []
+            except Exception as e:
+                logger.warning(f"PubMed query failed for {primary_drug} ({query_str}): {e}")
+                results = []
+            for art in results:
+                pmid = str(art.get("pmid", "")).strip()
+                if pmid and pmid not in seen_pmids:
+                    seen_pmids.add(pmid)
+                    articles.append(art)
+                    if len(articles) >= MAX_PUBMED_ARTICLES_PER_CANDIDATE:
+                        break
+
+        for q in queries:
+            if len(articles) >= MAX_PUBMED_ARTICLES_PER_CANDIDATE:
+                break
+            _run_pubmed_query(q)
+
+        # If primary strategy yielded 0 articles and query budget remains, try complementary query
+        if not articles and len(queries_tried) < MAX_PUBMED_QUERIES_PER_CANDIDATE:
+            fallback_term = base_name if (base_name and _is_specific_pub_name(base_name)) else primary_drug
+            comp_query = (
+                f'"{fallback_term}"[Title/Abstract] AND "{target}"[Title/Abstract]'
+                if strategy == "disease_focused"
+                else f'"{fallback_term}"[Title/Abstract] AND "{disease}"[Title/Abstract]'
+            )
+            if comp_query not in queries_tried:
+                _run_pubmed_query(comp_query)
+
+        candidate.pubmed_articles = articles
+        candidate.provenance.pubmed_pmids = [str(a.get("pmid", "")) for a in articles if a.get("pmid")]
+        candidate.provenance.pubmed_queries_tried = queries_tried
+
+        # CHAIN STEP 2: Assess articles with LLM
+        if articles:
+            assessment = self._assess_articles(articles, primary_drug, target, disease)
+            level = str(assessment.get("support_level", "none")).lower().strip()
+            if level not in {"none", "weak", "moderate", "strong"}:
+                level = "none"
+            try:
+                strength = int(round(float(assessment.get("strength", 0))))
+            except (TypeError, ValueError):
+                strength = 0
+            strength = max(0, min(10, strength))
+
+            pmids_out = assessment.get("supporting_pmids", [])
+            if not isinstance(pmids_out, list):
+                pmids_out = []
+            pmids_clean = [str(p).strip() for p in pmids_out if str(p).strip()]
+
+            candidate.literature_support_level = level
+            candidate.literature_strength = strength
+            candidate.literature_summary = str(assessment.get("summary", "")).strip() or "Assessment unavailable."
+            candidate.literature_supporting_pmids = pmids_clean
+        else:
+            candidate.literature_support_level = "none"
+            candidate.literature_strength = 0
+            candidate.literature_supporting_pmids = []
+            candidate.literature_summary = f"No PubMed articles found for {primary_drug} using {strategy} strategy."
+
+        # =====================================================================
+        # END TODO 4
+        # =====================================================================
+
+        return candidate
+
