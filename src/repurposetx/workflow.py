@@ -873,3 +873,149 @@ class DataMiningAgent(BaseAgent):
         - The query functions handle all API details - just call them
         - Sort with: candidates.sort(key=lambda c: (c.pchembl_value, c.max_phase), reverse=True)
         """
+        logger.info("DataMiningAgent: Starting sequential data mining...")
+
+        # =====================================================================
+        # TODO 3: Implement sequential workflow
+        # =====================================================================
+
+        # Step 1: Query ChEMBL
+        chembl_compounds, chembl_target_id = query_chembl(target, max_compounds=MAX_CHEMBL_COMPOUNDS)
+        chembl_compounds = chembl_compounds or []
+        chembl_target_id = chembl_target_id or ""
+        logger.info(f"  Step 1/3: Found {len(chembl_compounds)} compounds from ChEMBL")
+
+        # Step 2: Query Open Targets
+        ot_data = query_opentargets(target) or {"target_id": None, "known_drugs": []}
+        known_drugs = ot_data.get("known_drugs", []) or []
+        logger.info(f"  Step 2/3: Found {len(known_drugs)} drugs from Open Targets")
+
+        # Step 3: Merge and sort
+        candidates = self._merge_sources(chembl_compounds, ot_data, chembl_target_id, disease)
+        candidates.sort(key=lambda c: (c.pchembl_value, c.max_phase), reverse=True)
+        logger.info(f"  Step 3/3: Merged to {len(candidates)} unique candidates")
+
+        # =====================================================================
+        # END TODO 3
+        # =====================================================================
+
+        logger.info(f"  Final: {len(candidates)} unique candidates")
+        return candidates, chembl_target_id
+
+    def _merge_sources(self, chembl_data: List[Dict], ot_data: Dict,
+                       chembl_target_id: str, disease: str) -> List[DrugCandidate]:
+        """Merge candidates from ChEMBL and Open Targets. (PROVIDED)"""
+        candidates = {}
+
+        for compound in chembl_data:
+            chembl_id = compound["molecule_id"]
+
+            synonyms = compound.get("synonyms", []) or []
+            raw_name = (compound.get("name") or chembl_id).strip()
+
+            # Ensure candidate.name is a human-readable/searchable name when possible
+            name = pick_searchable_name(raw_name, synonyms, chembl_id)
+
+            # Keep synonyms clean + include the other name variant if useful
+            syn_set = []
+            for s in (synonyms or []):
+                s2 = (s or "").strip()
+                if s2 and s2.lower() not in {x.lower() for x in syn_set}:
+                    syn_set.append(s2)
+            if raw_name and raw_name != name and is_valid_search_name(raw_name):
+                if raw_name.lower() not in {x.lower() for x in syn_set}:
+                    syn_set.insert(0, raw_name)
+
+            candidates[chembl_id] = DrugCandidate(
+                chembl_id=chembl_id,
+                name=name,
+                normalized_name=normalize_drug_name(name),
+                synonyms=syn_set,
+                source="chembl",
+                pchembl_value=float(compound.get("pchembl_value") or 0.0),
+                max_phase=int(float(compound.get("max_phase")) or 0),
+                molecule_type=compound.get("molecule_type", ""),
+                provenance=Provenance(chembl_id=chembl_id, chembl_target_id=chembl_target_id)
+            )
+
+        for row in ot_data.get("known_drugs", []) or []:
+            drug = row.get("drug", {}) or {}
+            ot_id = drug.get("id", "")
+            ot_name = drug.get("name", "")
+            moa = row.get("mechanismOfAction", "")
+            indication = (row.get("disease", {}) or {}).get("name", "")
+            phase = int(row.get("phase") or 0)
+
+            matched = None
+            if ot_id.startswith("CHEMBL") and ot_id in candidates:
+                matched = candidates[ot_id]
+            else:
+                norm_ot = normalize_drug_name(ot_name)
+                for c in candidates.values():
+                    if c.normalized_name == norm_ot:
+                        matched = c
+                        break
+
+            if matched:
+                matched.source = "both"
+                matched.opentargets_id = ot_id
+                if moa:
+                    matched.mechanism_of_action = moa
+                if indication and indication not in matched.indications:
+                    matched.indications.append(indication)
+                matched.max_phase = max(matched.max_phase, phase)
+                matched.disease_relevance_score = max(matched.disease_relevance_score,
+                                                      disease_match_score(disease, indication))
+            elif ot_id and ot_id not in candidates:
+                candidates[ot_id] = DrugCandidate(
+                    opentargets_id=ot_id, name=ot_name, normalized_name=normalize_drug_name(ot_name),
+                    source="opentargets", mechanism_of_action=moa,
+                    indications=[indication] if indication else [], max_phase=phase,
+                    disease_relevance_score=disease_match_score(disease, indication),
+                    provenance=Provenance(opentargets_id=ot_id))
+
+        return list(candidates.values())
+
+
+class LiteratureAgent(BaseAgent):
+    """
+    Searches and assesses biomedical literature.
+
+    LEARNING OBJECTIVE: Prompt chaining pattern
+
+    This agent demonstrates prompt chaining where:
+    - Chain Step 1: Search PubMed (data retrieval)
+    - Chain Step 2: Assess results with LLM (analysis)
+
+    The output of step 1 becomes input for step 2.
+    """
+
+    def __init__(self):
+        super().__init__(
+            "LiteratureAgent",
+            "You assess biomedical literature for drug repurposing evidence."
+        )
+
+    def enrich(self, candidate: DrugCandidate, target: str, disease: str,
+               strategy: str) -> DrugCandidate:
+        """
+        Enrich candidate with literature evidence using PROMPT CHAINING.
+
+        TODO 4: Implement a two-step prompt chain:
+
+        CHAIN STEP 1 - Search PubMed:
+
+            a) Get searchable names using get_searchable_names(candidate)
+               - This returns valid names (excludes ChEMBL IDs)
+               - If no valid names, set literature_summary and return early
+
+            b) Build search queries based on the routing strategy:
+               - "target_focused": '"{drug}"[Title/Abstract] AND "{target}"[Title/Abstract]'
+               - "disease_focused": '"{drug}"[Title/Abstract] AND "{disease}"[Title/Abstract]'
+               - "broad_search": try both target and disease queries
+
+            c) Execute queries with query_pubmed(query_string, max_results=3)
+               - Collect articles, avoiding duplicates (track seen PMIDs)
+               - Stop when you have MAX_PUBMED_ARTICLES_PER_CANDIDATE articles
+               - Limit to MAX_PUBMED_QUERIES_PER_CANDIDATE queries
+
