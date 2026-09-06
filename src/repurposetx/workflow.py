@@ -727,3 +727,149 @@ class RoutingAgent(BaseAgent):
         """
         Use LLM to determine the best enrichment strategy for a candidate.
 
+        TODO 2: Write a prompt that asks the LLM to decide the enrichment strategy.
+
+        This demonstrates LLM-BASED ROUTING - the LLM classifies the candidate
+        and decides which processing strategy to use based on its characteristics.
+
+        Your prompt should provide candidate information:
+        - Name, ChEMBL ID, development phase, mechanism of action, pchembl_value
+        - Target gene and disease context
+
+        Ask the LLM to choose:
+        - literature_strategy: "target_focused", "disease_focused", or "broad_search"
+        - safety_strategy: "comprehensive", "faers_only", or "basic"
+
+        Include guidelines in your prompt:
+        - Phase 3-4 drugs: comprehensive safety (more clinical data exists)
+        - Phase 0-2 drugs: faers_only or basic safety
+        - Unknown MOA: prefer disease_focused literature search
+        - Known MOA: prefer target_focused literature search
+
+        Expected JSON output:
+        {
+            "literature_strategy": "target_focused|disease_focused|broad_search",
+            "literature_reasoning": "why this strategy",
+            "safety_strategy": "comprehensive|faers_only|basic",
+            "safety_reasoning": "why this depth"
+        }
+        """
+
+        # =====================================================================
+        # TODO 2: Write your routing prompt here
+        # =====================================================================
+        synonyms_str = ", ".join(candidate.synonyms[:5]) if candidate.synonyms else "None"
+        indications_str = ", ".join(candidate.indications[:5]) if candidate.indications else "None"
+        prompt = f"""Determine the best enrichment strategy for the following drug repurposing candidate.
+
+CONTEXT:
+- Target Gene: {target}
+- Disease: {disease}
+
+CANDIDATE PROFILE:
+- Name: {candidate.name}
+- ChEMBL ID: {candidate.chembl_id or "N/A"}
+- Open Targets ID: {candidate.opentargets_id or "N/A"}
+- Max Clinical Phase: {candidate.max_phase}
+- Mechanism of Action: {candidate.mechanism_of_action or "Unknown"}
+- Binding Affinity (pChEMBL): {candidate.pchembl_value}
+- Synonyms: {synonyms_str}
+- Known Indications: {indications_str}
+
+STRATEGY OPTIONS:
+1. literature_strategy (choose one):
+   - "target_focused": Best when MOA is known OR drug is Phase 3-4 (established clinical pharmacology); prioritizes target-level mechanistic evidence.
+   - "disease_focused": Best when MOA is unknown/unclear in Phase 1-2; prioritizes disease phenotype links.
+   - "broad_search": Best for Phase 0 / preclinical compounds with sparse data; casts a wide net across target and disease.
+
+2. safety_strategy (choose one):
+   - "comprehensive": Required for Phase 3-4 clinical/approved drugs (queries both FAERS and FDA boxed warning labels).
+   - "faers_only": Appropriate for Phase 1-2 clinical candidates (queries FAERS adverse event signals).
+   - "basic": Appropriate for Phase 0 / preclinical compounds with minimal human exposure.
+
+Return ONLY valid JSON with these exact keys:
+{{
+    "literature_strategy": "target_focused|disease_focused|broad_search",
+    "literature_reasoning": "Brief justification referencing candidate MOA/phase",
+    "safety_strategy": "comprehensive|faers_only|basic",
+    "safety_reasoning": "Brief justification referencing development phase"
+}}
+"""
+
+        fallback = {
+            "literature_strategy": "broad_search",
+            "literature_reasoning": "Default fallback",
+            "safety_strategy": "basic",
+            "safety_reasoning": "Default fallback"
+        }
+
+        result = self._call_llm_json(prompt, fallback)
+        if not isinstance(result, dict):
+            result = fallback
+        if result.get("literature_strategy") not in {"target_focused", "disease_focused", "broad_search"}:
+            result["literature_strategy"] = fallback["literature_strategy"]
+        if result.get("safety_strategy") not in {"comprehensive", "faers_only", "basic"}:
+            result["safety_strategy"] = fallback["safety_strategy"]
+        # =====================================================================
+        # END TODO 2
+        # =====================================================================
+
+        decision_id = str(uuid.uuid5(uuid.NAMESPACE_URL, f"route_{candidate.name}")) if USE_MOCK_DATA else str(
+            uuid.uuid4())
+
+        return RoutingDecision(
+            decision_id=decision_id,
+            task_type="enrichment_routing",
+            agent_name="RoutingAgent",
+            inputs={
+                "literature_strategy": result.get("literature_strategy", "broad_search"),
+                "safety_strategy": result.get("safety_strategy", "basic")
+            },
+            reasoning=f"Literature: {result.get('literature_reasoning', 'N/A')}. Safety: {result.get('safety_reasoning', 'N/A')}"
+        )
+
+
+class DataMiningAgent(BaseAgent):
+    """
+    Mines drug-target databases for candidate compounds.
+
+    LEARNING OBJECTIVE: Sequential workflow pattern
+
+    This agent demonstrates sequential workflows where each step depends
+    on the previous step's output. The pattern is:
+    Step 1 (ChEMBL) -> Step 2 (Open Targets) -> Step 3 (Merge)
+    """
+
+    def __init__(self):
+        super().__init__(
+            "DataMiningAgent",
+            "You query drug-target databases to find candidate compounds."
+        )
+
+    def run(self, target: str, disease: str) -> Tuple[List[DrugCandidate], str]:
+        """
+        Execute a SEQUENTIAL data mining workflow.
+
+        TODO 3: Implement the three-step sequential workflow:
+
+        Step 1: Query ChEMBL for compounds that bind to the target
+            - Call: query_chembl(target, max_compounds=MAX_CHEMBL_COMPOUNDS)
+            - Returns: (list_of_compounds, chembl_target_id)
+            - Log: logger.info(f"  Step 1/3: Found {len(compounds)} compounds from ChEMBL")
+
+        Step 2: Query Open Targets for known drugs
+            - Call: query_opentargets(target)
+            - Returns: dict with "target_id" and "known_drugs" list
+            - Log: logger.info(f"  Step 2/3: Found {len(known_drugs)} drugs from Open Targets")
+
+        Step 3: Merge and deduplicate results from both sources
+            - Call: self._merge_sources(chembl_compounds, ot_data, chembl_target_id, disease)
+            - Sort the merged list by (pchembl_value, max_phase) descending
+            - Log: logger.info(f"  Step 3/3: Merged to {len(candidates)} unique candidates")
+
+        Return: (sorted_candidates, chembl_target_id)
+
+        HINTS:
+        - The query functions handle all API details - just call them
+        - Sort with: candidates.sort(key=lambda c: (c.pchembl_value, c.max_phase), reverse=True)
+        """
