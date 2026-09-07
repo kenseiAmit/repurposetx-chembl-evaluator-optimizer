@@ -1164,3 +1164,149 @@ class LiteratureAgent(BaseAgent):
 
         return candidate
 
+    def _assess_articles(self, articles: List[Dict], drug: str, target: str,
+                         disease: str) -> Dict:
+        """
+        Chain Step 2: LLM assessment of article relevance.
+
+        TODO 5: Write a prompt that asks the LLM to assess the literature evidence.
+
+        Your prompt should:
+        - Provide context: drug name, target gene, disease
+        - Include article information (already formatted below as articles_text)
+        - Ask for assessment of whether articles support repurposing the drug
+
+        Request JSON output with:
+        - support_level: "none", "weak", "moderate", or "strong"
+        - strength: 0-10 numeric score
+        - supporting_pmids: list of PMIDs that actually support the hypothesis
+        - summary: 2-3 sentence assessment of the evidence
+
+        Include guidelines:
+        - Be conservative - only "strong" if there's direct experimental evidence
+        - Only include PMIDs that genuinely support the repurposing hypothesis
+        - "none" if articles are unrelated to the drug-target-disease connection
+        """
+
+        # Format articles for the prompt (PROVIDED)
+        articles_text = "\n".join([
+            f"PMID:{a.get('pmid')} - {a.get('title', '')}\nAbstract: {(a.get('abstract', '') or '')[:400]}..."
+            for a in articles[:4]
+        ])
+
+        # =====================================================================
+        # TODO 5: Write your assessment prompt here
+        # =====================================================================
+        prompt = f"""Assess the biomedical literature evidence for repurposing {drug} targeting {target} in {disease}.
+
+CONTEXT:
+- Candidate Drug: {drug}
+- Target Gene: {target}
+- Target Disease: {disease}
+
+ARTICLES:
+{articles_text}
+
+EVALUATION GUIDELINES:
+- Be conservative in grading:
+  * "strong" (strength 8-10): Direct experimental or clinical evidence linking {drug} to {target} and {disease}.
+  * "moderate" (strength 5-7): Confirmed target engagement or mechanistic pathway relevance to {disease}.
+  * "weak" (strength 1-4): Indirect, preliminary, or tangential mention.
+  * "none" (strength 0): Articles are unrelated to the drug-target-disease repurposing hypothesis.
+- Only include PMIDs in "supporting_pmids" that genuinely support the repurposing hypothesis and appear in ARTICLES above.
+- If "support_level" is "none", "supporting_pmids" must be [].
+
+Return ONLY valid JSON with these exact keys:
+{{
+    "support_level": "none|weak|moderate|strong",
+    "strength": 0,
+    "supporting_pmids": ["pmid1"],
+    "summary": "2-3 sentence scientific assessment of the evidence."
+}}
+"""
+
+        fallback = {
+            "support_level": "none",
+            "strength": 0,
+            "supporting_pmids": [],
+            "summary": "Assessment unavailable."
+        }
+
+        return self._call_llm_json(prompt, fallback)
+        # =====================================================================
+        # END TODO 5
+        # =====================================================================
+
+
+class SafetyAgent(BaseAgent):
+    """Evaluates drug safety profiles. (PROVIDED - DO NOT MODIFY)"""
+
+    def __init__(self):
+        super().__init__("SafetyAgent", "You evaluate drug safety profiles.")
+
+    def evaluate(self, candidate: DrugCandidate, strategy: str) -> DrugCandidate:
+        """Evaluate safety based on routing strategy."""
+        search_names = get_searchable_names(candidate)
+
+        if not search_names:
+            candidate.safety_summary = f"No safety data (no searchable name)"
+            return candidate
+
+        # Query FAERS - try multiple names
+        faers = {"total_events": 0, "serious_events": 0}
+        for name in search_names:
+            faers = query_faers(name)
+            if faers.get("total_events", 0) > 0:
+                candidate.provenance.faers_query_matched = name
+                break
+
+        candidate.faers_event_count = faers.get("total_events", 0)
+        candidate.faers_serious_count = faers.get("serious_events", 0)
+
+        # Query FDA labels for comprehensive strategy
+        if strategy == "comprehensive":
+            for name in search_names:
+                label = query_fda_labels(name)
+                if label.get("label_found"):
+                    candidate.has_boxed_warning = bool(label.get("boxed_warning"))
+                    candidate.label_found = True
+                    break
+
+        # Generate flags
+        candidate.safety_flags = []
+        if candidate.has_boxed_warning:
+            candidate.safety_flags.append("BOXED_WARNING")
+        if candidate.faers_event_count > 0 and candidate.faers_serious_count / max(1,
+                                                                                   candidate.faers_event_count) > 0.5:
+            candidate.safety_flags.append("HIGH_SERIOUS_RATIO")
+
+        candidate.safety_summary = self._generate_summary(candidate)
+        return candidate
+
+    def _generate_summary(self, c: DrugCandidate) -> str:
+        """Generate safety summary with LLM."""
+        data = []
+        if c.faers_event_count > 0:
+            ratio = c.faers_serious_count / max(1, c.faers_event_count)
+            data.append(f"FAERS: {c.faers_event_count} events, {ratio:.1%} serious")
+        else:
+            data.append("FAERS: No adverse event reports (may indicate limited market exposure)")
+        if c.label_found:
+            data.append(f"FDA label found, boxed warning: {'Yes' if c.has_boxed_warning else 'No'}")
+        prompt = f"Summarize safety for {c.name}. Data: {'; '.join(data)}. Flags: {c.safety_flags or 'None'}. Write 2 sentences."
+        return self._call_llm(prompt)
+
+
+class EvaluationAgent(BaseAgent):
+    """
+    Scores, ranks, and refines candidate rankings.
+
+    LEARNING OBJECTIVE: Evaluator-optimizer pattern
+
+    This pattern uses iterative refinement:
+    1. Generate (score candidates)
+    2. Evaluate (critique the rankings)
+    3. Optimize (refine based on critique)
+    4. Repeat until approved or max iterations
+
+    IMPORTANT: Score adjustments from the optimizer PERSIST across iterations.
