@@ -1310,3 +1310,149 @@ class EvaluationAgent(BaseAgent):
     4. Repeat until approved or max iterations
 
     IMPORTANT: Score adjustments from the optimizer PERSIST across iterations.
+    We only do initial scoring once, then adjustments accumulate.
+    """
+
+    WEIGHTS = {
+        "target_binding": 0.28,
+        "literature_support": 0.22,
+        "safety_profile": 0.22,
+        "development_stage": 0.18,
+        "disease_relevance": 0.10,
+    }
+
+    def __init__(self):
+        super().__init__(
+            "EvaluationAgent",
+            "You evaluate and rank drug repurposing candidates using iterative refinement."
+        )
+
+    def score_and_rank(self, candidates: List[DrugCandidate], target: str,
+                       disease: str, max_iterations: int = 2) -> Tuple[List[DrugCandidate], List[Dict]]:
+        """
+        Implement the EVALUATOR-OPTIMIZER pattern with persistent adjustments.
+
+        TODO 6: Implement the evaluator-optimizer loop:
+
+        IMPORTANT CONCEPT: Score adjustments must PERSIST across iterations.
+        - Iteration 1: Calculate initial scores from data (call _score_candidates)
+        - Iteration 2+: Keep adjusted component scores, only recalculate totals
+
+        Loop structure (for each iteration up to max_iterations):
+
+            1. SCORE/RECALCULATE:
+               - If iteration == 0: Call self._score_candidates(enriched_candidates)
+               - If iteration > 0: Just recalculate total_score from existing component scores
+                 (This preserves optimizer adjustments from previous iteration)
+
+            2. SORT: Sort candidates by total_score descending
+
+            3. EVALUATE: Call self._critique_rankings(top_candidates, target, disease)
+               - This is the "evaluator" - it reviews the current rankings
+
+            4. CHECK APPROVAL:
+               - If "appropriate" in critique.lower(): rankings approved, break loop
+
+            5. OPTIMIZE: Call self._refine_rankings(candidates, critique)
+               - This is the "optimizer" - it suggests and applies adjustments
+               - Returns (candidates, list_of_adjustments)
+               - These adjustments modify candidate.scores directly
+
+            6. RECORD: Add iteration record to ranking_history:
+               {
+                   "iteration": iteration_number,
+                   "rankings": [{"name": c.name, "score": c.total_score, "scores": c.scores} for top],
+                   "critique": critique_text,
+                   "adjustments": list_of_adjustments,
+                   "approved": True/False
+               }
+
+        After loop: Call self._generate_rationales(top_candidates, target, disease)
+
+        Return: (candidates, ranking_history)
+
+        HINTS:
+        - Filter to only enriched candidates: [c for c in candidates if c.is_enriched]
+        - Take top TOP_N_DISPLAY for critique
+        - Recalculate total: c.total_score = sum(c.scores.get(k,0) * w for k,w in WEIGHTS.items())
+        """
+        logger.info("EvaluationAgent: Starting evaluator-optimizer loop...")
+
+        # Filter to only enriched candidates
+        enriched_candidates = [c for c in candidates if c.is_enriched]
+
+        if not enriched_candidates:
+            logger.warning("No enriched candidates to score!")
+            return candidates, []
+
+        ranking_history = []
+
+        # =====================================================================
+        # TODO 6: Implement evaluator-optimizer loop
+        # =====================================================================
+
+        for iteration in range(max_iterations):
+            # 1. Score (first iteration) or recalculate totals (subsequent iterations)
+            if iteration == 0:
+                self._score_candidates(enriched_candidates)
+            else:
+                for c in enriched_candidates:
+                    c.total_score = round(sum(c.scores.get(k, 0.0) * w for k, w in self.WEIGHTS.items()), 4)
+
+            # 2. Sort by total_score descending
+            enriched_candidates.sort(key=lambda c: c.total_score, reverse=True)
+
+            # 3. Critique top rankings (Evaluator)
+            top_candidates = enriched_candidates[:TOP_N_DISPLAY]
+            pre_rankings = [
+                {"name": c.name, "score": round(c.total_score, 4), "scores": dict(c.scores)}
+                for c in top_candidates
+            ]
+            critique = self._critique_rankings(top_candidates, target, disease)
+
+            # 4. Check approval phrase
+            approved = "appropriate" in (critique or "").lower()
+
+            if approved:
+                ranking_history.append({
+                    "iteration": iteration + 1,
+                    "rankings": pre_rankings,
+                    "critique": critique,
+                    "adjustments": [],
+                    "approved": True,
+                })
+                logger.info(f"  Iteration {iteration + 1}: Rankings APPROVED")
+                break
+
+            # 5. Refine rankings (Optimizer)
+            enriched_candidates, adjustments = self._refine_rankings(enriched_candidates, critique)
+
+            # 6. Record iteration (rankings reflect the state evaluated by critique)
+            ranking_history.append({
+                "iteration": iteration + 1,
+                "rankings": pre_rankings,
+                "critique": critique,
+                "adjustments": adjustments,
+                "approved": False,
+            })
+            logger.info(f"  Iteration {iteration + 1}: Applied {len(adjustments)} score adjustment(s)")
+
+        enriched_candidates.sort(key=lambda c: c.total_score, reverse=True)
+
+        # Generate rationales for top candidates
+        self._generate_rationales(enriched_candidates[:TOP_N_DISPLAY], target, disease)
+
+        # =====================================================================
+        # END TODO 6
+        # =====================================================================
+
+        return enriched_candidates, ranking_history
+
+    def _score_candidates(self, candidates: List[DrugCandidate]) -> List[DrugCandidate]:
+        """
+        Apply initial scoring criteria to all candidates.
+
+        TODO 7: Implement scoring logic for each component:
+
+        target_binding (based on pchembl_value - higher is better binding):
+            - >= 8.0: score 10 (excellent binding)
