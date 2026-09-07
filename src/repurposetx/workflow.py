@@ -1456,3 +1456,149 @@ class EvaluationAgent(BaseAgent):
 
         target_binding (based on pchembl_value - higher is better binding):
             - >= 8.0: score 10 (excellent binding)
+            - >= 7.0: score 8  (good binding)
+            - >= 6.0: score 6  (moderate binding)
+            - > 0:    score 4  (weak binding)
+            - else:   score 2  (no data)
+
+        literature_support:
+            - Use candidate.literature_strength directly (already 0-10)
+            - Clamp to range [0, 10] with min/max
+
+        safety_profile (lower risk = higher score):
+            - "BOXED_WARNING" in safety_flags: score 3 (high risk)
+            - "HIGH_SERIOUS_RATIO" in safety_flags: score 5 (moderate risk)
+            - faers_event_count > 0: score 7 (has data, no major flags)
+            - else: score 5 (unknown - neutral)
+
+        development_stage (based on max_phase):
+            - Phase 4: 10, Phase 3: 8, Phase 2: 6, Phase 1: 4, Phase 0: 2
+
+        disease_relevance:
+            - Multiply disease_relevance_score by 10 (it's 0-1 scale)
+
+        Calculate total_score as weighted sum:
+            total = sum(scores[component] * WEIGHTS[component] for each component)
+
+        Store scores in candidate.scores dict: candidate.scores["target_binding"] = value
+        Store total in candidate.total_score
+        """
+
+        # =====================================================================
+        # TODO 7: Implement scoring logic
+        # =====================================================================
+        phase_scores = {4: 10.0, 3: 8.0, 2: 6.0, 1: 4.0, 0: 2.0}
+
+        for c in candidates:
+            # target_binding score
+            if c.pchembl_value >= 8.0:
+                target_binding = 10.0
+            elif c.pchembl_value >= 7.0:
+                target_binding = 8.0
+            elif c.pchembl_value >= 6.0:
+                target_binding = 6.0
+            elif c.pchembl_value > 0:
+                target_binding = 4.0
+            else:
+                target_binding = 2.0
+
+            # literature_support score
+            literature_support = float(max(0.0, min(10.0, float(c.literature_strength))))
+
+            # safety_profile score
+            if "BOXED_WARNING" in c.safety_flags:
+                safety_profile = 3.0
+            elif "HIGH_SERIOUS_RATIO" in c.safety_flags:
+                safety_profile = 5.0
+            elif c.faers_event_count > 0:
+                safety_profile = 7.0
+            else:
+                safety_profile = 5.0
+
+            # development_stage score
+            development_stage = phase_scores.get(int(c.max_phase), 2.0)
+
+            # disease_relevance score
+            disease_relevance = float(max(0.0, min(10.0, float(c.disease_relevance_score) * 10.0)))
+
+            c.scores = {
+                "target_binding": target_binding,
+                "literature_support": literature_support,
+                "safety_profile": safety_profile,
+                "development_stage": development_stage,
+                "disease_relevance": disease_relevance,
+            }
+            c.total_score = round(sum(c.scores[comp] * weight for comp, weight in self.WEIGHTS.items()), 4)
+        # =====================================================================
+        # END TODO 7
+        # =====================================================================
+
+        return candidates
+
+    def _critique_rankings(self, top: List[DrugCandidate], target: str,
+                           disease: str) -> str:
+        """
+        EVALUATOR: Critique current rankings.
+
+        TODO 8: Write a prompt that critiques the current rankings.
+
+        Your prompt should:
+        - Show the target and disease context
+        - Present current top candidates with key metrics (use the summary below)
+        - Ask LLM to evaluate if rankings are reasonable and well-balanced
+
+        Important instruction to include:
+        - If rankings are good, respond with exactly: "Rankings are appropriate"
+        - If issues exist, identify specific problems and suggest adjustments
+
+        The "Rankings are appropriate" phrase triggers loop exit.
+        """
+        summary = "\n".join([
+            f"{i + 1}. {c.name}: Score={c.total_score:.2f}, pChEMBL={c.pchembl_value}, "
+            f"Phase={c.max_phase}, Lit={c.literature_support_level}, Flags={c.safety_flags or 'none'}"
+            for i, c in enumerate(top)
+        ])
+
+        # =====================================================================
+        # TODO 8: Write your critique prompt here
+        # =====================================================================
+        prompt = f"""Critique the current drug repurposing rankings for {target} in {disease}.
+
+Evaluate whether the ordering of the top candidates is scientifically sound and well-balanced across:
+- Target binding potency (pChEMBL)
+- Clinical development stage (Phase)
+- Literature support level
+- Safety flags and risk profile
+
+CURRENT RANKINGS:
+{summary}
+
+INSTRUCTIONS:
+- If the rankings are reasonable and well-balanced, respond with the exact phrase: "Rankings are appropriate"
+- If issues exist, do NOT use the word "appropriate" anywhere in your response. Instead, identify the specific ranking issues and state which candidate(s) and score component(s) (target_binding, literature_support, safety_profile, development_stage, disease_relevance) should be adjusted.
+"""
+
+        return self._call_llm(prompt)
+        # =====================================================================
+        # END TODO 8
+        # =====================================================================
+
+    def _refine_rankings(self, candidates: List[DrugCandidate],
+                         critique: str) -> Tuple[List[DrugCandidate], List[Dict]]:
+        """
+        OPTIMIZER: Refine rankings based on critique.
+
+        TODO 9: Write a prompt that suggests score adjustments, then apply them.
+
+        Part A - Write prompt requesting adjustments as JSON array:
+        [
+            {
+                "drug_name": "name of drug to adjust",
+                "component": "target_binding|literature_support|safety_profile|development_stage|disease_relevance",
+                "adjustment": -2 to +2,
+                "reason": "brief justification"
+            }
+        ]
+
+        Part B - Apply adjustments to candidates:
+        - Build lookup dict: {name.lower(): candidate for each candidate}
