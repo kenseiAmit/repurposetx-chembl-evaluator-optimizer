@@ -1602,3 +1602,149 @@ INSTRUCTIONS:
 
         Part B - Apply adjustments to candidates:
         - Build lookup dict: {name.lower(): candidate for each candidate}
+        - For each adjustment:
+            - Find candidate by name (case-insensitive)
+            - Validate component is in WEIGHTS
+            - Clamp adjustment to [-2, +2]
+            - Apply: new_score = old_score + adjustment, clamped to [0, 10]
+            - Update candidate.scores[component]
+            - Recalculate candidate.total_score
+            - Track applied adjustment with old/new scores
+
+        Part C - Re-sort candidates by total_score descending
+
+        Return: (candidates, list_of_applied_adjustments)
+
+        HINTS:
+        - Also try lookup with normalize_drug_name(drug_name)
+        - Track: drug, component, adjustment, old_component_score, new_component_score, old_total, new_total
+        """
+
+        # =====================================================================
+        # TODO 9: Write prompt and apply adjustments
+        # =====================================================================
+        candidate_lines = "\n".join([
+            f"- {c.name}: total={c.total_score:.2f}, scores={json.dumps(c.scores)}"
+            for c in candidates
+        ])
+        prompt = f"""Suggest score adjustments to refine candidate prioritization based on the evaluator feedback below.
+
+CANDIDATES AND CURRENT COMPONENT SCORES:
+{candidate_lines}
+
+EVALUATOR FEEDBACK:
+{critique}
+
+INSTRUCTIONS:
+- Return ONLY a JSON array of adjustment objects (or [] if no changes are needed).
+- Valid component names: target_binding, literature_support, safety_profile, development_stage, disease_relevance.
+- Keep each adjustment within [-2, +2].
+- Component scores are bounded [0, 10]: do NOT suggest negative adjustments to a component already at 0.0 or positive adjustments to a component already at 10.0; adjust movable components instead.
+
+Expected JSON format:
+[
+    {{
+        "drug_name": "exact candidate name",
+        "component": "target_binding|literature_support|safety_profile|development_stage|disease_relevance",
+        "adjustment": 1.0,
+        "reason": "brief justification"
+    }}
+]
+"""
+
+        adjustments = self._call_llm_json(prompt, [])
+        if isinstance(adjustments, dict):
+            if isinstance(adjustments.get("adjustments"), list):
+                adjustments = adjustments["adjustments"]
+            else:
+                adjustments = [adjustments]
+        if not isinstance(adjustments, list):
+            adjustments = []
+
+        applied = []
+
+        # Build lookup for finding candidates by name, normalized name, or synonym
+        lookup: Dict[str, DrugCandidate] = {}
+        for c in candidates:
+            if c.name:
+                lookup[c.name.lower()] = c
+            if c.normalized_name:
+                lookup[c.normalized_name.lower()] = c
+            norm = normalize_drug_name(c.name)
+            if norm:
+                lookup[norm] = c
+            for syn in (c.synonyms or []):
+                if syn:
+                    lookup.setdefault(syn.lower(), c)
+                    ns = normalize_drug_name(syn)
+                    if ns:
+                        lookup.setdefault(ns, c)
+
+        # Apply each adjustment
+        for adj in adjustments:
+            if not isinstance(adj, dict):
+                continue
+            drug_name = str(adj.get("drug_name", "")).strip()
+            component = str(adj.get("component", "")).strip()
+            if not drug_name or component not in self.WEIGHTS:
+                continue
+
+            cand = lookup.get(drug_name.lower()) or lookup.get(normalize_drug_name(drug_name))
+            if cand is None:
+                continue
+
+            try:
+                delta = float(adj.get("adjustment", 0.0))
+            except (TypeError, ValueError):
+                continue
+            delta = max(-2.0, min(2.0, delta))
+
+            old_comp = float(cand.scores.get(component, 0.0))
+            new_comp = max(0.0, min(10.0, old_comp + delta))
+            old_total = float(cand.total_score)
+
+            cand.scores[component] = round(new_comp, 4)
+            cand.total_score = round(sum(cand.scores.get(k, 0.0) * w for k, w in self.WEIGHTS.items()), 4)
+
+            applied.append({
+                "drug": cand.name,
+                "component": component,
+                "adjustment": delta,
+                "old_component_score": old_comp,
+                "new_component_score": cand.scores[component],
+                "old_total": round(old_total, 4),
+                "new_total": round(cand.total_score, 4),
+                "reason": str(adj.get("reason", "")).strip(),
+            })
+
+        # Re-sort
+        candidates.sort(key=lambda c: c.total_score, reverse=True)
+
+        return candidates, applied
+        # =====================================================================
+        # END TODO 9
+        # =====================================================================
+
+    def _generate_rationales(self, candidates: List[DrugCandidate], target: str,
+                             disease: str):
+        """Generate ranking rationales for top candidates. (PROVIDED)"""
+        for i, c in enumerate(candidates[:TOP_N_DISPLAY]):
+            prompt = f"Write a 2-sentence rationale for why {c.name} ranks #{i + 1} for repurposing. Target: {target}, Disease: {disease}. Data: pChEMBL={c.pchembl_value}, Phase={c.max_phase}, MOA={c.mechanism_of_action or 'Unknown'}, Literature={c.literature_support_level}, Safety={c.safety_flags or 'None'}"
+            c.ranking_rationale = self._call_llm(prompt)
+
+    def generate_roadmap(self, candidates: List[DrugCandidate], target: str,
+                         disease: str) -> str:
+        """Generate validation roadmap. (PROVIDED)"""
+        enriched = [c for c in candidates if c.is_enriched][:TOP_N_DISPLAY]
+        if not enriched:
+            return "No enriched candidates available for roadmap."
+        top = "\n".join([f"- {c.name} (Score: {c.total_score:.2f}, Phase: {c.max_phase})" for c in enriched])
+        prompt = f"Create a 3-month validation roadmap for repurposing drugs for {target} in {disease}.\n\nTOP CANDIDATES:\n{top}\n\nInclude: Executive Summary, Month 1 (target engagement), Month 2 (disease models), Month 3 (go/no-go). Note data limitations."
+        return self._call_llm(prompt)
+
+
+class DrugRepurposingOrchestrator:
+    """
+    Main orchestrator that coordinates all agents.
+
+    LEARNING OBJECTIVE: Multi-agent orchestration
