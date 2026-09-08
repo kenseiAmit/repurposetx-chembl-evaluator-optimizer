@@ -1,0 +1,528 @@
+{
+  "audit_log": {
+    "started_at": "2025-01-15T00:00:00",
+    "completed_at": "2025-01-15T00:00:00",
+    "target": "TMEM97",
+    "disease": "non-alcoholic steatohepatitis",
+    "mock_mode": true,
+    "plan_generated": {
+      "objective": "Find repurposable drugs for target in disease",
+      "steps": [
+        {
+          "step": 1,
+          "action": "Mine databases",
+          "task_type": "data_mining"
+        },
+        {
+          "step": 2,
+          "action": "Enrich candidates",
+          "task_type": "enrichment"
+        },
+        {
+          "step": 3,
+          "action": "Score and rank",
+          "task_type": "scoring"
+        },
+        {
+          "step": 4,
+          "action": "Generate roadmap",
+          "task_type": "roadmap"
+        }
+      ]
+    },
+    "steps_executed": [
+      {
+        "step": 1,
+        "task_type": "data_mining",
+        "started_at": "2025-01-15T00:00:00",
+        "completed_at": "2025-01-15T00:00:00"
+      },
+      {
+        "step": 2,
+        "task_type": "enrichment",
+        "started_at": "2025-01-15T00:00:00",
+        "completed_at": "2025-01-15T00:00:00"
+      },
+      {
+        "step": 3,
+        "task_type": "scoring",
+        "started_at": "2025-01-15T00:00:00",
+        "completed_at": "2025-01-15T00:00:00"
+      },
+      {
+        "step": 4,
+        "task_type": "roadmap",
+        "started_at": "2025-01-15T00:00:00",
+        "completed_at": "2025-01-15T00:00:00"
+      }
+    ],
+    "candidates_found": 5,
+    "candidates_enriched": 5,
+    "llm_calls": 21,
+    "routing_decisions": [
+      {
+        "decision_id": "cc354ef7-b0cc-5f28-9bf3-970958d7943d",
+        "candidate": "Haloperidol",
+        "task_type": "enrichment_routing",
+        "agent_name": "RoutingAgent",
+        "inputs": {
+          "literature_strategy": "target_focused",
+          "safety_strategy": "comprehensive"
+        },
+        "reasoning": "Literature: Approved drug with known MOA. Safety: Phase 4 needs full review",
+        "created_at": "2025-01-15T00:00:00"
+      },
+      {
+        "decision_id": "031f7a66-5fc8-5141-996d-b6959e5abd42",
+        "candidate": "Siramesine",
+        "task_type": "enrichment_routing",
+        "agent_name": "RoutingAgent",
+        "inputs": {
+          "literature_strategy": "disease_focused",
+          "safety_strategy": "faers_only"
+        },
+        "reasoning": "Literature: Look for disease evidence. Safety: Limited clinical data",
+        "created_at": "2025-01-15T00:00:00"
+      },
+      {
+        "decision_id": "1e985e6e-6d95-5bdd-8403-87b3002011bf",
+        "candidate": "PB28",
+        "task_type": "enrichment_routing",
+        "agent_name": "RoutingAgent",
+        "inputs": {
+          "literature_strategy": "disease_focused",
+          "safety_strategy": "faers_only"
+        },
+        "reasoning": "Literature: Look for disease evidence. Safety: Limited clinical data",
+        "created_at": "2025-01-15T00:00:00"
+      },
+      {
+        "decision_id": "9b07e625-ef32-589d-9095-6cdeecab67a3",
+        "candidate": "Rimcazole",
+        "task_type": "enrichment_routing",
+        "agent_name": "RoutingAgent",
+        "inputs": {
+          "literature_strategy": "disease_focused",
+          "safety_strategy": "faers_only"
+        },
+        "reasoning": "Literature: Look for disease evidence. Safety: Limited clinical data",
+        "created_at": "2025-01-15T00:00:00"
+      },
+      {
+        "decision_id": "6fbdfc87-1651-54bc-af59-9843fbfdd666",
+        "candidate": "Cutamesine",
+        "task_type": "enrichment_routing",
+        "agent_name": "RoutingAgent",
+        "inputs": {
+          "literature_strategy": "disease_focused",
+          "safety_strategy": "faers_only"
+        },
+        "reasoning": "Literature: Look for disease evidence. Safety: Limited clinical data",
+        "created_at": "2025-01-15T00:00:00"
+      }
+    ],
+    "errors": []
+  },
+  "candidates": [
+    {
+      "chembl_id": "CHEMBL266912",
+      "opentargets_id": "",
+      "name": "Siramesine",
+      "normalized_name": "siramesine",
+      "synonyms": [
+        "Lu 28-179"
+      ],
+      "source": "chembl",
+      "pchembl_value": 8.1,
+      "max_phase": 2,
+      "molecule_type": "Small molecule",
+      "mechanism_of_action": "",
+      "indications": [],
+      "disease_relevance_score": 0.0,
+      "is_enriched": true,
+      "enrichment_timestamp": "2025-01-15T00:00:00",
+      "literature_strategy": "disease_focused",
+      "safety_strategy": "faers_only",
+      "pubmed_articles": [
+        {
+          "pmid": "29876543",
+          "title": "Siramesine induces lysosomal membrane permeabilization",
+          "abstract": "Siramesine, a sigma-2 receptor ligand, demonstrates potent effects on lysosomal function and autophagy pathways relevant to metabolic disease.",
+          "journal": "Cell Death Dis",
+          "year": "2021"
+        },
+        {
+          "pmid": "28765432",
+          "title": "Sigma receptors in metabolic disease",
+          "abstract": "General overview of sigma receptor biology in metabolic disorders.",
+          "journal": "Trends Pharmacol Sci",
+          "year": "2020"
+        }
+      ],
+      "literature_summary": "Evidence suggests target engagement with potential disease relevance.",
+      "literature_support_level": "moderate",
+      "literature_strength": 6,
+      "literature_supporting_pmids": [
+        "31234567"
+      ],
+      "safety_summary": "Mock response",
+      "safety_flags": [],
+      "faers_event_count": 50,
+      "faers_serious_count": 15,
+      "has_boxed_warning": false,
+      "label_found": false,
+      "scores": {
+        "target_binding": 10.0,
+        "literature_support": 6.0,
+        "safety_profile": 7.0,
+        "development_stage": 6.0,
+        "disease_relevance": 0.0
+      },
+      "total_score": 6.74,
+      "ranking_rationale": "Strong target binding combined with clinical data supports repurposing potential. Safety is manageable with monitoring.",
+      "provenance": {
+        "chembl_id": "CHEMBL266912",
+        "chembl_target_id": "CHEMBL_TARGET_MOCK",
+        "opentargets_id": "",
+        "pubmed_pmids": [
+          "29876543",
+          "28765432"
+        ],
+        "pubmed_queries_tried": [
+          "\"Siramesine\"[Title/Abstract] AND \"non-alcoholic steatohepatitis\"[Title/Abstract]",
+          "\"Lu 28-179\"[Title/Abstract] AND \"non-alcoholic steatohepatitis\"[Title/Abstract]"
+        ],
+        "faers_query_matched": "Siramesine",
+        "routing_decision_ids": [
+          "031f7a66-5fc8-5141-996d-b6959e5abd42"
+        ]
+      }
+    },
+    {
+      "chembl_id": "CHEMBL53",
+      "opentargets_id": "CHEMBL53",
+      "name": "Haloperidol",
+      "normalized_name": "haloperidol",
+      "synonyms": [
+        "Haldol"
+      ],
+      "source": "both",
+      "pchembl_value": 8.5,
+      "max_phase": 4,
+      "molecule_type": "Small molecule",
+      "mechanism_of_action": "Sigma receptor modulator",
+      "indications": [
+        "Schizophrenia"
+      ],
+      "disease_relevance_score": 0.0,
+      "is_enriched": true,
+      "enrichment_timestamp": "2025-01-15T00:00:00",
+      "literature_strategy": "target_focused",
+      "safety_strategy": "comprehensive",
+      "pubmed_articles": [
+        {
+          "pmid": "31234567",
+          "title": "Sigma-2 receptor binding of haloperidol and implications for liver disease",
+          "abstract": "This study demonstrates that haloperidol binds sigma-2 receptors with high affinity. We investigated effects on hepatic lipid accumulation in steatosis models, finding significant reduction in lipid droplet formation.",
+          "journal": "J Pharmacol",
+          "year": "2023"
+        },
+        {
+          "pmid": "30987654",
+          "title": "Antipsychotics and metabolic effects in liver",
+          "abstract": "Review of antipsychotic medications and their hepatic effects. Haloperidol showed mixed results.",
+          "journal": "Hepatology Rev",
+          "year": "2022"
+        },
+        {
+          "pmid": "28765432",
+          "title": "Sigma receptors in metabolic disease",
+          "abstract": "General overview of sigma receptor biology in metabolic disorders.",
+          "journal": "Trends Pharmacol Sci",
+          "year": "2020"
+        }
+      ],
+      "literature_summary": "Evidence suggests target engagement with potential disease relevance.",
+      "literature_support_level": "moderate",
+      "literature_strength": 6,
+      "literature_supporting_pmids": [
+        "31234567"
+      ],
+      "safety_summary": "Mock response",
+      "safety_flags": [
+        "BOXED_WARNING",
+        "HIGH_SERIOUS_RATIO"
+      ],
+      "faers_event_count": 45000,
+      "faers_serious_count": 28000,
+      "has_boxed_warning": true,
+      "label_found": true,
+      "scores": {
+        "target_binding": 10.0,
+        "literature_support": 6.0,
+        "safety_profile": 3.0,
+        "development_stage": 10.0,
+        "disease_relevance": 0.0
+      },
+      "total_score": 6.58,
+      "ranking_rationale": "Strong target binding combined with clinical data supports repurposing potential. Safety is manageable with monitoring.",
+      "provenance": {
+        "chembl_id": "CHEMBL53",
+        "chembl_target_id": "CHEMBL_TARGET_MOCK",
+        "opentargets_id": "",
+        "pubmed_pmids": [
+          "31234567",
+          "30987654",
+          "28765432"
+        ],
+        "pubmed_queries_tried": [
+          "\"Haloperidol\"[Title/Abstract] AND \"TMEM97\"[Title/Abstract]",
+          "\"Haldol\"[Title/Abstract] AND \"TMEM97\"[Title/Abstract]"
+        ],
+        "faers_query_matched": "Haloperidol",
+        "routing_decision_ids": [
+          "cc354ef7-b0cc-5f28-9bf3-970958d7943d"
+        ]
+      }
+    },
+    {
+      "chembl_id": "CHEMBL1627",
+      "opentargets_id": "",
+      "name": "Rimcazole",
+      "normalized_name": "rimcazole",
+      "synonyms": [
+        "BW-234U"
+      ],
+      "source": "chembl",
+      "pchembl_value": 7.2,
+      "max_phase": 2,
+      "molecule_type": "Small molecule",
+      "mechanism_of_action": "",
+      "indications": [],
+      "disease_relevance_score": 0.0,
+      "is_enriched": true,
+      "enrichment_timestamp": "2025-01-15T00:00:00",
+      "literature_strategy": "disease_focused",
+      "safety_strategy": "faers_only",
+      "pubmed_articles": [
+        {
+          "pmid": "28765432",
+          "title": "Sigma receptors in metabolic disease",
+          "abstract": "General overview of sigma receptor biology in metabolic disorders.",
+          "journal": "Trends Pharmacol Sci",
+          "year": "2020"
+        }
+      ],
+      "literature_summary": "Evidence suggests target engagement with potential disease relevance.",
+      "literature_support_level": "moderate",
+      "literature_strength": 6,
+      "literature_supporting_pmids": [
+        "31234567"
+      ],
+      "safety_summary": "Mock response",
+      "safety_flags": [],
+      "faers_event_count": 0,
+      "faers_serious_count": 0,
+      "has_boxed_warning": false,
+      "label_found": false,
+      "scores": {
+        "target_binding": 8.0,
+        "literature_support": 6.0,
+        "safety_profile": 5.0,
+        "development_stage": 6.0,
+        "disease_relevance": 0.0
+      },
+      "total_score": 5.74,
+      "ranking_rationale": "Strong target binding combined with clinical data supports repurposing potential. Safety is manageable with monitoring.",
+      "provenance": {
+        "chembl_id": "CHEMBL1627",
+        "chembl_target_id": "CHEMBL_TARGET_MOCK",
+        "opentargets_id": "",
+        "pubmed_pmids": [
+          "28765432"
+        ],
+        "pubmed_queries_tried": [
+          "\"Rimcazole\"[Title/Abstract] AND \"non-alcoholic steatohepatitis\"[Title/Abstract]",
+          "\"BW-234U\"[Title/Abstract] AND \"non-alcoholic steatohepatitis\"[Title/Abstract]"
+        ],
+        "faers_query_matched": "",
+        "routing_decision_ids": [
+          "9b07e625-ef32-589d-9095-6cdeecab67a3"
+        ]
+      }
+    },
+    {
+      "chembl_id": "CHEMBL319898",
+      "opentargets_id": "",
+      "name": "Cutamesine",
+      "normalized_name": "cutamesine",
+      "synonyms": [
+        "SA-4503"
+      ],
+      "source": "chembl",
+      "pchembl_value": 6.9,
+      "max_phase": 2,
+      "molecule_type": "Small molecule",
+      "mechanism_of_action": "",
+      "indications": [],
+      "disease_relevance_score": 0.0,
+      "is_enriched": true,
+      "enrichment_timestamp": "2025-01-15T00:00:00",
+      "literature_strategy": "disease_focused",
+      "safety_strategy": "faers_only",
+      "pubmed_articles": [
+        {
+          "pmid": "28765432",
+          "title": "Sigma receptors in metabolic disease",
+          "abstract": "General overview of sigma receptor biology in metabolic disorders.",
+          "journal": "Trends Pharmacol Sci",
+          "year": "2020"
+        }
+      ],
+      "literature_summary": "Evidence suggests target engagement with potential disease relevance.",
+      "literature_support_level": "moderate",
+      "literature_strength": 6,
+      "literature_supporting_pmids": [
+        "31234567"
+      ],
+      "safety_summary": "Mock response",
+      "safety_flags": [],
+      "faers_event_count": 0,
+      "faers_serious_count": 0,
+      "has_boxed_warning": false,
+      "label_found": false,
+      "scores": {
+        "target_binding": 6.0,
+        "literature_support": 6.0,
+        "safety_profile": 5.0,
+        "development_stage": 6.0,
+        "disease_relevance": 0.0
+      },
+      "total_score": 5.18,
+      "ranking_rationale": "",
+      "provenance": {
+        "chembl_id": "CHEMBL319898",
+        "chembl_target_id": "CHEMBL_TARGET_MOCK",
+        "opentargets_id": "",
+        "pubmed_pmids": [
+          "28765432"
+        ],
+        "pubmed_queries_tried": [
+          "\"Cutamesine\"[Title/Abstract] AND \"non-alcoholic steatohepatitis\"[Title/Abstract]",
+          "\"SA-4503\"[Title/Abstract] AND \"non-alcoholic steatohepatitis\"[Title/Abstract]"
+        ],
+        "faers_query_matched": "",
+        "routing_decision_ids": [
+          "6fbdfc87-1651-54bc-af59-9843fbfdd666"
+        ]
+      }
+    },
+    {
+      "chembl_id": "CHEMBL404539",
+      "opentargets_id": "",
+      "name": "PB28",
+      "normalized_name": "pb28",
+      "synonyms": [],
+      "source": "chembl",
+      "pchembl_value": 7.8,
+      "max_phase": 0,
+      "molecule_type": "Small molecule",
+      "mechanism_of_action": "",
+      "indications": [],
+      "disease_relevance_score": 0.0,
+      "is_enriched": true,
+      "enrichment_timestamp": "2025-01-15T00:00:00",
+      "literature_strategy": "disease_focused",
+      "safety_strategy": "faers_only",
+      "pubmed_articles": [
+        {
+          "pmid": "28765432",
+          "title": "Sigma receptors in metabolic disease",
+          "abstract": "General overview of sigma receptor biology in metabolic disorders.",
+          "journal": "Trends Pharmacol Sci",
+          "year": "2020"
+        }
+      ],
+      "literature_summary": "Evidence suggests target engagement with potential disease relevance.",
+      "literature_support_level": "moderate",
+      "literature_strength": 6,
+      "literature_supporting_pmids": [
+        "31234567"
+      ],
+      "safety_summary": "Mock response",
+      "safety_flags": [],
+      "faers_event_count": 0,
+      "faers_serious_count": 0,
+      "has_boxed_warning": false,
+      "label_found": false,
+      "scores": {
+        "target_binding": 8.0,
+        "literature_support": 6.0,
+        "safety_profile": 5.0,
+        "development_stage": 2.0,
+        "disease_relevance": 0.0
+      },
+      "total_score": 5.02,
+      "ranking_rationale": "",
+      "provenance": {
+        "chembl_id": "CHEMBL404539",
+        "chembl_target_id": "CHEMBL_TARGET_MOCK",
+        "opentargets_id": "",
+        "pubmed_pmids": [
+          "28765432"
+        ],
+        "pubmed_queries_tried": [
+          "\"PB28\"[Title/Abstract] AND \"non-alcoholic steatohepatitis\"[Title/Abstract]"
+        ],
+        "faers_query_matched": "",
+        "routing_decision_ids": [
+          "1e985e6e-6d95-5bdd-8403-87b3002011bf"
+        ]
+      }
+    }
+  ],
+  "ranking_history": [
+    {
+      "iteration": 1,
+      "rankings": [
+        {
+          "name": "Siramesine",
+          "score": 6.74,
+          "scores": {
+            "target_binding": 10.0,
+            "literature_support": 6.0,
+            "safety_profile": 7.0,
+            "development_stage": 6.0,
+            "disease_relevance": 0.0
+          }
+        },
+        {
+          "name": "Haloperidol",
+          "score": 6.58,
+          "scores": {
+            "target_binding": 10.0,
+            "literature_support": 6.0,
+            "safety_profile": 3.0,
+            "development_stage": 10.0,
+            "disease_relevance": 0.0
+          }
+        },
+        {
+          "name": "Rimcazole",
+          "score": 5.74,
+          "scores": {
+            "target_binding": 8.0,
+            "literature_support": 6.0,
+            "safety_profile": 5.0,
+            "development_stage": 6.0,
+            "disease_relevance": 0.0
+          }
+        }
+      ],
+      "critique": "Rankings are appropriate. The candidates are well-ordered by binding affinity and development stage.",
+      "adjustments": [],
+      "approved": true
+    }
+  ],
+  "roadmap": "## Validation Roadmap\n\n### Executive Summary\nTop candidates warrant validation.\n\n### Month 1\nTarget engagement assays\n\n### Month 2\nDisease models\n\n### Month 3\nGo/no-go decision"
+}

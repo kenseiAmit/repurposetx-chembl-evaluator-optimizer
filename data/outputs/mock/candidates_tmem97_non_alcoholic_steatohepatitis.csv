@@ -1,0 +1,6 @@
+rank,name,chembl_id,is_enriched,total_score,pchembl_value,max_phase,literature_support,safety_flags,routing_literature,routing_safety
+1,Siramesine,CHEMBL266912,True,6.74,8.1,2,moderate,,disease_focused,faers_only
+2,Haloperidol,CHEMBL53,True,6.58,8.5,4,moderate,BOXED_WARNING;HIGH_SERIOUS_RATIO,target_focused,comprehensive
+3,Rimcazole,CHEMBL1627,True,5.74,7.2,2,moderate,,disease_focused,faers_only
+4,Cutamesine,CHEMBL319898,True,5.18,6.9,2,moderate,,disease_focused,faers_only
+5,PB28,CHEMBL404539,True,5.02,7.8,0,moderate,,disease_focused,faers_only
