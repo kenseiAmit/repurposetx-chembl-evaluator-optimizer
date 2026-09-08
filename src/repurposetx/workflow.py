@@ -1748,3 +1748,295 @@ class DrugRepurposingOrchestrator:
     Main orchestrator that coordinates all agents.
 
     LEARNING OBJECTIVE: Multi-agent orchestration
+
+    The orchestrator:
+    1. Creates a plan using ActionPlanningAgent
+    2. Executes each step by delegating to appropriate agents
+    3. Uses RoutingAgent to determine processing strategies
+    4. Aggregates results into final output
+    """
+
+    def __init__(self):
+        self.planner = ActionPlanningAgent()
+        self.router = RoutingAgent()
+        self.data_miner = DataMiningAgent()
+        self.literature = LiteratureAgent()
+        self.safety = SafetyAgent()
+        self.evaluator = EvaluationAgent()
+        self.candidates: List[DrugCandidate] = []
+        self.target: str = ""
+        self.disease: str = ""
+        self.audit = AuditLog()
+
+    def run(self, target: str, disease: str,
+            max_candidates: int = MAX_CANDIDATES_TO_ENRICH) -> RepurposingResult:
+        """Execute the full drug repurposing workflow."""
+        reset_llm_call_count()
+        self.target, self.disease = target, disease
+        self.candidates = []
+        self.audit = AuditLog(started_at=now_iso(), target=target, disease=disease, mock_mode=USE_MOCK_DATA)
+
+        print("\n" + "=" * 60)
+        print("DRUG REPURPOSING AGENTIC WORKFLOW")
+        print(f"Target: {target} | Disease: {disease}")
+        print(f"Mock mode: {USE_MOCK_DATA}")
+        print("=" * 60)
+
+        # Create plan
+        print("\n[Planning] Creating action plan...")
+        plan = self.planner.create_plan(target, disease)
+        self.audit.plan_generated = {"objective": plan.objective, "steps": plan.steps}
+        print(f"  Objective: {plan.objective}")
+        print(f"  Steps: {[s['task_type'] for s in plan.steps]}")
+
+        ranking_history = []
+        roadmap = ""
+
+        # Execute steps
+        for step in plan.steps:
+            task_type = step.get("task_type", "")
+            step_num = step.get("step", "?")
+            print(f"\n[Step {step_num}] {step.get('action')}")
+
+            step_start = now_iso()
+            result = self._execute_step(task_type, max_candidates)
+
+            self.audit.steps_executed.append({
+                "step": step_num,
+                "task_type": task_type,
+                "started_at": step_start,
+                "completed_at": now_iso()
+            })
+
+            if task_type == "scoring" and isinstance(result, tuple):
+                self.candidates, ranking_history = result
+            elif task_type == "roadmap" and isinstance(result, str):
+                roadmap = result
+
+        self.audit.completed_at = now_iso()
+        self.audit.candidates_found = len(self.candidates)
+        self.audit.candidates_enriched = sum(1 for c in self.candidates if c.is_enriched)
+        self.audit.llm_calls = get_llm_call_count()
+
+        print("\n" + "=" * 60)
+        print(
+            f"COMPLETE | LLM calls: {self.audit.llm_calls} | Candidates: {len(self.candidates)} ({self.audit.candidates_enriched} enriched)")
+        print("=" * 60)
+
+        return RepurposingResult(
+            target=target, disease=disease, timestamp=now_iso(),
+            action_plan=plan, candidates=self.candidates[:max_candidates],
+            validation_roadmap=roadmap, ranking_history=ranking_history,
+            audit_log=self.audit
+        )
+
+    def _execute_step(self, task_type: str, max_candidates: int) -> Any:
+        """
+        Execute a workflow step by delegating to the appropriate agent(s).
+
+        TODO 10: Implement step execution with proper agent delegation.
+
+        Handle each task_type:
+
+        "data_mining":
+            - Call self.data_miner.run(self.target, self.disease)
+            - Store result in self.candidates
+            - Return candidates
+
+        "enrichment":
+            - Take top max_candidates from self.candidates
+            - For each candidate:
+                1. Get routing decision: self.router.route_enrichment_strategy(candidate, target, disease)
+                2. Record routing in audit: self.audit.routing_decisions.append({...})
+                3. Store strategies on candidate:
+                   - candidate.literature_strategy = routing.inputs["literature_strategy"]
+                   - candidate.safety_strategy = routing.inputs["safety_strategy"]
+                4. Enrich with literature: self.literature.enrich(candidate, target, disease, lit_strategy)
+                5. Evaluate safety: self.safety.evaluate(candidate, safety_strategy)
+                6. Mark as enriched: candidate.is_enriched = True
+                7. Print progress: print(f"    ✓ {candidate.name} ...")
+            - Return candidates
+
+        "scoring":
+            - Call self.evaluator.score_and_rank(self.candidates, target, disease)
+            - Returns (candidates, ranking_history)
+
+        "roadmap":
+            - Call self.evaluator.generate_roadmap(self.candidates, target, disease)
+            - Returns roadmap string
+
+        HINTS:
+        - routing.inputs contains "literature_strategy" and "safety_strategy"
+        - routing.decision_id can be stored for audit trail
+        """
+
+        # =====================================================================
+        # TODO 10: Implement step execution
+        # =====================================================================
+        print(f"  Routed to: {AGENT_REGISTRY.get(task_type, 'Unknown')}")
+
+        if task_type == "data_mining":
+            candidates, _ = self.data_miner.run(self.target, self.disease)
+            self.candidates = candidates
+            return self.candidates
+
+        elif task_type == "enrichment":
+            top = self.candidates[:max_candidates]
+            print(f"  Enriching top {len(top)} candidates...")
+
+            for c in top:
+                # 1. Get routing decision
+                routing = self.router.route_enrichment_strategy(c, self.target, self.disease)
+
+                # 2. Record in audit & candidate provenance
+                self.audit.routing_decisions.append({
+                    "decision_id": routing.decision_id,
+                    "candidate": c.name,
+                    "task_type": routing.task_type,
+                    "agent_name": routing.agent_name,
+                    "inputs": routing.inputs,
+                    "reasoning": routing.reasoning,
+                    "created_at": routing.created_at,
+                })
+                c.provenance.routing_decision_ids.append(routing.decision_id)
+
+                # 3. Store strategies on candidate
+                lit_strategy = routing.inputs.get("literature_strategy", "broad_search")
+                safety_strategy = routing.inputs.get("safety_strategy", "basic")
+                c.literature_strategy = lit_strategy
+                c.safety_strategy = safety_strategy
+
+                # 4. Literature enrichment
+                self.literature.enrich(c, self.target, self.disease, lit_strategy)
+
+                # 5. Safety evaluation
+                self.safety.evaluate(c, safety_strategy)
+
+                # 6. Mark enriched with timestamp
+                c.is_enriched = True
+                c.enrichment_timestamp = now_iso()
+
+                # 7. Print progress
+                print(
+                    f"    ✓ {c.name} | lit={lit_strategy} ({c.literature_support_level}) "
+                    f"| safety={safety_strategy} ({c.safety_flags or 'OK'})"
+                )
+
+            return top
+
+        elif task_type == "scoring":
+            return self.evaluator.score_and_rank(self.candidates, self.target, self.disease)
+
+        elif task_type == "roadmap":
+            return self.evaluator.generate_roadmap(self.candidates, self.target, self.disease)
+
+        return None
+        # =====================================================================
+        # END TODO 10
+        # =====================================================================
+
+
+# =============================================================================
+# OUTPUT FUNCTIONS (PROVIDED - DO NOT MODIFY)
+# =============================================================================
+
+def print_results(result: RepurposingResult):
+    print("\n" + "=" * 60)
+    print("TOP CANDIDATES")
+    print("=" * 60)
+
+    enriched = [c for c in result.candidates if c.is_enriched][:TOP_N_DISPLAY]
+
+    if not enriched:
+        print("  No enriched candidates to display.")
+    else:
+        for i, c in enumerate(enriched, 1):
+            print(f"\n{i}. {c.name} ({c.chembl_id or c.opentargets_id})")
+            print(f"   Score: {c.total_score:.2f} | Phase: {c.max_phase} | pChEMBL: {c.pchembl_value}")
+            print(f"   Scores: {c.scores}")
+            print(f"   Literature: {c.literature_support_level} | Safety: {c.safety_flags or 'None'}")
+            if c.ranking_rationale:
+                print(f"   Rationale: {c.ranking_rationale[:120]}...")
+
+    # Show evaluator-optimizer history
+    if result.ranking_history:
+        print("\n" + "-" * 60)
+        print("EVALUATOR-OPTIMIZER HISTORY")
+        print("-" * 60)
+        for record in result.ranking_history:
+            iteration = record.get("iteration", "?")
+            approved = record.get("approved", False)
+            print(f"\n  Iteration {iteration}:")
+            rankings = record.get("rankings", [])
+            if rankings:
+                print(f"    Rankings: {[r['name'] + ':' + str(round(r['score'], 2)) for r in rankings]}")
+            adjustments = record.get("adjustments", [])
+            if adjustments and adjustments[0].get("action") != "approved":
+                print(f"    Adjustments: {len(adjustments)} applied")
+            if approved:
+                print("    Status: APPROVED ✓")
+
+    print("\n" + "=" * 60)
+    print("VALIDATION ROADMAP")
+    print("=" * 60)
+    print(result.validation_roadmap)
+
+
+def export_results(result: RepurposingResult, output_dir: str = "."):
+    os.makedirs(output_dir, exist_ok=True)
+    base = f"{slugify(result.target)}_{slugify(result.disease)}"
+
+    rows = [{
+        "rank": i, "name": c.name, "chembl_id": c.chembl_id,
+        "is_enriched": c.is_enriched,
+        "total_score": round(c.total_score, 2) if c.is_enriched else None,
+        "pchembl_value": c.pchembl_value, "max_phase": c.max_phase,
+        "literature_support": c.literature_support_level,
+        "safety_flags": ";".join(c.safety_flags),
+        "routing_literature": c.literature_strategy,
+        "routing_safety": c.safety_strategy
+    } for i, c in enumerate(result.candidates, 1)]
+
+    csv_path = os.path.join(output_dir, f"candidates_{base}.csv")
+    pd.DataFrame(rows).to_csv(csv_path, index=False)
+    print(f"Saved: {csv_path}")
+
+    def serialize(obj):
+        if hasattr(obj, "__dict__"):
+            return {k: serialize(v) for k, v in obj.__dict__.items()}
+        if isinstance(obj, list):
+            return [serialize(x) for x in obj]
+        if isinstance(obj, dict):
+            return {k: serialize(v) for k, v in obj.items()}
+        return obj
+
+    json_path = os.path.join(output_dir, f"audit_{base}.json")
+    with open(json_path, "w") as f:
+        json.dump({
+            "audit_log": serialize(result.audit_log),
+            "candidates": [serialize(c) for c in result.candidates],
+            "ranking_history": result.ranking_history,
+            "roadmap": result.validation_roadmap
+        }, f, indent=2, default=str)
+    print(f"Saved: {json_path}")
+
+
+# =============================================================================
+# MAIN (PROVIDED - DO NOT MODIFY)
+# =============================================================================
+
+def main():
+    TARGET = os.getenv("TARGET", "TMEM97")
+    DISEASE = os.getenv("DISEASE", "non-alcoholic steatohepatitis")
+
+    orchestrator = DrugRepurposingOrchestrator()
+    result = orchestrator.run(TARGET, DISEASE, max_candidates=MAX_CANDIDATES_TO_ENRICH)
+
+    print_results(result)
+    export_results(result)
+
+    return result
+
+
+if __name__ == "__main__":
+    main()
