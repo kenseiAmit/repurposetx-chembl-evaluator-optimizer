@@ -16,3 +16,25 @@ An end-to-end multi-agent drug repositioning pipeline implementing **Task Decomp
 </p>
 
 ## System Architecture
+
+<p align="center">
+  <img src="docs/images/architecture_blueprint.png" alt="RepurposeTx Architecture Blueprint" width="100%"/>
+</p>
+
+## Live Benchmark (`TMEM97` / `non-alcoholic steatohepatitis`)
+
+- **15 unique ChEMBL compounds** mined and merged; top 5 enriched across PubMed and FAERS (`20` LLM calls).
+- **Safety Critique Flip:** `PITOLISANT HYDROCHLORIDE` (`HIGH_SERIOUS_RATIO` FAERS flag) dropped from `5.70 -> 5.26` across 2 critique iterations while **`SIRAMESINE`** (`pChEMBL = 9.92`, Phase 2) rose `5.64 -> 5.86` to claim `#1`, followed by **`ROLUPERIDONE`** (`5.56`, Phase 3) and **`NEMONAPRIDE`** (`4.98`, Phase 2).
+
+<p align="center">
+  <img src="docs/images/evaluator_optimizer_iterations.png" alt="Evaluator-Optimizer Iterations" width="49%"/>
+  <img src="docs/images/tmem97_candidate_scores.png" alt="TMEM97 Candidate Scores" width="49%"/>
+</p>
+
+## Quick Start & Offline Verification
+
+```bash
+pip install -r requirements-ci.txt
+USE_MOCK_DATA=true PYTHONPATH=src pytest -q
+USE_MOCK_DATA=true PYTHONPATH=src python -m repurposetx.cli
+```
