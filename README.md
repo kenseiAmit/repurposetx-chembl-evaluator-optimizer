@@ -31,6 +31,11 @@ An end-to-end multi-agent drug repositioning pipeline implementing **Task Decomp
   <img src="docs/images/tmem97_candidate_scores.png" alt="TMEM97 Candidate Scores" width="49%"/>
 </p>
 
+
+### Additional Empirical Telemetry
+
+![TMEM97 / NASH Candidate pChEMBL Affinity, Phase & FAERS Safety Gate](docs/images/chembl_potency_phase_safety_matrix.png)
+
 ## Quick Start & Offline Verification
 
 ```bash
